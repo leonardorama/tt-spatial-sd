@@ -2,20 +2,21 @@
  * Copyright (c) 2026 Leonardo Rama
  * SPDX-License-Identifier: Apache-2.0
  *
- * 8-element space-time sigma-delta modulator (1st order in time and in space).
+ * 6-element space-time sigma-delta modulator (1st order in time and in space).
  *
  *   ui_in[7:0]  : input sample x (0..255, offset binary; 128 = zero)
- *   uio_in[0]   : mode  0 = 8 independent temporal sigma-deltas (conventional)
+ *   uio_in[0]   : mode  0 = N independent temporal sigma-deltas (conventional)
  *                       1 = space-time sigma-delta (error also passed to the
  *                           next element -> noise is pushed away from broadside)
- *   uo_out[n]   : 1-bit output of element n (n = 0..7)
+ *   uo_out[n]   : 1-bit output of element n
  *
- * Element n, every clock cycle:
- *   v_n = u - E_n                      (temporal error feedback, own previous error)
- *       + mode * (E_{n-1} - e_{n-1})   (spatial error feedback, from neighbour n-1)
- *   y_n = (v_n >= 0)
- *   e_n = (y_n ? +128 : -128) - v_n    (new quantisation error, stored as E_n)
- * Noise transfer function: (1 - z^-1)(1 - w^-1), z = time, w = space.
+ * Algorithm (u = x - 128, q = +-128, e = q - v):
+ *   v_n = u - E_n + mode * (E_{n-1} - e_{n-1}),   y_n = (v_n >= 0)
+ * Implemented in an equivalent, smaller form that gives exactly the same bits:
+ *   each element stores its previous v (V_n) and previous bit (Y_n), and
+ *   u - q = {y, x} (9-bit signed) needs no adder:
+ *   s_0 = 0,  s_n = s_{n-1} + mode * {y_{n-1}, x}
+ *   v_n = V_n + {Y_n, x} + s_n
  */
 
 `default_nettype none
@@ -31,59 +32,53 @@ module tt_um_lrama_spatial_sd (
     input  wire       rst_n
 );
 
-  localparam N = 8;    // number of elements
-  localparam W = 13;   // width of internal signed numbers
+  localparam N = 6;
+  localparam W = 13;    // width of internal signed numbers
 
-  // ---- input register: x (offset binary) -> u (signed, -128..127) ----
-  reg  [7:0] x_reg;
-  reg        mode_reg;
-  wire signed [W-1:0] u = {{(W-7){~x_reg[7]}}, x_reg[6:0]};
+  reg  [7:0]     x_reg;
+  reg            mode_reg;
+  reg  [W*N-1:0] V_all;    // previous v of each element: V_n = V_all[W*n +: W]
+  reg  [N-1:0]   y_reg;    // previous bit of each element (also the outputs)
 
-  // ---- stored errors from the previous cycle, one per element ----
-  reg  [W*N-1:0] E_all;    // E_n = E_all[W*n +: W]
-  wire [W*N-1:0] e_all /* verilator split_var */;  // errors computed in this cycle
-  wire [N-1:0]   y;        // 1-bit decisions in this cycle
+  wire [W*N-1:0] v_all;    // v of this cycle
+  wire [W*(N+1)-1:0] s_all /* verilator split_var */;  // spatial sums s_0..s_N
+  wire [N-1:0]   y;        // bits of this cycle
+
+  assign s_all[W-1:0] = {W{1'b0}};
 
   genvar n;
   generate
     for (n = 0; n < N; n = n + 1) begin : elem
-      wire signed [W-1:0] E_own = E_all[W*n +: W];
-      wire signed [W-1:0] spatial;
-      if (n == 0) begin : edge0
-        assign spatial = {W{1'b0}};                 // first element has no neighbour
-      end else begin : inner
-        wire signed [W-1:0] E_prev = E_all[W*(n-1) +: W];
-        wire signed [W-1:0] e_prev = e_all[W*(n-1) +: W];
-        assign spatial = mode_reg ? (E_prev - e_prev) : {W{1'b0}};
-      end
-      wire signed [W-1:0] v = u - E_own + spatial;
-      wire yn = ~v[W-1];                             // v >= 0  -> 1
+      wire signed [W-1:0] V_n  = V_all[W*n +: W];
+      wire signed [W-1:0] s_n  = s_all[W*n +: W];
+      wire signed [W-1:0] t_old = {{(W-9){y_reg[n]}}, y_reg[n], x_reg};  // u - q_n[k-1]
+      wire signed [W-1:0] v    = V_n + t_old + s_n;
+      wire yn = ~v[W-1];                                                  // v >= 0 -> 1
       assign y[n] = yn;
-      wire signed [W-1:0] q = yn ? 13'sd128 : -13'sd128;
-      assign e_all[W*n +: W] = q - v;
+      assign v_all[W*n +: W] = v;
+      wire signed [W-1:0] t_new = {{(W-9){yn}}, yn, x_reg};               // u - q_n[k]
+      assign s_all[W*(n+1) +: W] = s_n + (mode_reg ? t_new : {W{1'b0}});
     end
   endgenerate
 
-  // ---- registers: everything updates on the rising clock edge ----
-  reg [N-1:0] y_reg;
   always @(posedge clk) begin
     if (!rst_n) begin
       x_reg    <= 8'd128;
       mode_reg <= 1'b0;
-      E_all    <= {W*N{1'b0}};
+      V_all    <= {N{{{(W-8){1'b1}}, 8'h80}}};   // V_n = -128, i.e. stored error E_n = 0
       y_reg    <= {N{1'b0}};
     end else begin
       x_reg    <= ui_in;
       mode_reg <= uio_in[0];
-      E_all    <= e_all;
+      V_all    <= v_all;
       y_reg    <= y;
     end
   end
 
-  assign uo_out  = y_reg;
+  assign uo_out  = {2'b0, y_reg};
   assign uio_out = 8'b0;
   assign uio_oe  = 8'b0;     // all uio pins are inputs
 
-  wire _unused = &{ena, uio_in[7:1], 1'b0};
+  wire _unused = &{ena, uio_in[7:1], s_all[W*(N+1)-1:W*N], 1'b0};
 
 endmodule

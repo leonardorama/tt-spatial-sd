@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "Space-time sigma-delta for an 8-element array"      # Project title
+  title:        "Space-time sigma-delta for a 6-element array"      # Project title
   author:       "Leonardo Rama"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "8 first-order sigma-delta modulators that pass their quantisation error to the neighbour, shaping the noise away from broadside"      # One line description of what your project does
+  description:  "6 first-order sigma-delta modulators that pass their quantisation error to the neighbour, shaping the noise away from broadside"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     20000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -39,8 +39,8 @@ pinout:
   uo[3]: "ELEMENT3"
   uo[4]: "ELEMENT4"
   uo[5]: "ELEMENT5"
-  uo[6]: "ELEMENT6"
-  uo[7]: "ELEMENT7"
+  uo[6]: ""
+  uo[7]: ""
 
   # Bidirectional pins
   uio[0]: "MODE"

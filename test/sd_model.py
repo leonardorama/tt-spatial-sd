@@ -1,5 +1,5 @@
 import numpy as np
-N=8
+N=6
 def step(u, E, mode):
     """u: list of N signed inputs (-128..127); E: list of N stored errors (prev cycle).
     returns y (N bits), new errors."""
