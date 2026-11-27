@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Leonardo Rama
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests for the 8-element space-time sigma-delta.
+# Tests for the 6-element space-time sigma-delta.
 # Every output bit of the chip is compared with a Python reference model
 # (sd_model.py) that implements the same equations.
 
@@ -9,7 +9,7 @@ import random
 import numpy as np
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, RisingEdge, FallingEdge
 
 from sd_model import step, N
 
@@ -19,19 +19,29 @@ async def start(dut):
     dut.ena.value = 1
     dut.ui_in.value = 128
     dut.uio_in.value = 0
+    await reset(dut, 5)
+
+
+async def reset(dut, cycles):
+    """Reset for some clock cycles. All inputs change at the FALLING clock edge
+    (middle of the cycle), so the test also works in the gate-level simulation,
+    where the clock reaches the flip-flops a few ns late (clock-tree buffers)."""
+    await FallingEdge(dut.clk)
     dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 5)
+    await ClockCycles(dut.clk, cycles)
+    await FallingEdge(dut.clk)
     dut.rst_n.value = 1
 
 
 async def drive(dut, xs, modes):
-    """Apply x[k] and mode[k] before clock edge k; read the 8 outputs after it."""
+    """Apply x[k] and mode[k] at a falling edge, before rising clock edge k;
+    read the outputs at the next falling edge (half a cycle after edge k)."""
     outs = []
     for x, m in zip(xs, modes):
         dut.ui_in.value = int(x)
         dut.uio_in.value = int(m)
         await RisingEdge(dut.clk)
-        await Timer(1, unit="ns")
+        await FallingEdge(dut.clk)
         outs.append([(int(dut.uo_out.value) >> n) & 1 for n in range(N)])
     return np.array(outs)
 
@@ -57,9 +67,7 @@ async def test_constant_inputs(dut):
         for x in (0, 1, 64, 100, 128, 200, 255):
             xs = [x] * 600
             # restart from reset so the model and the chip start from the same state
-            dut.rst_n.value = 0
-            await ClockCycles(dut.clk, 2)
-            dut.rst_n.value = 1
+            await reset(dut, 2)
             chip = await drive(dut, xs, [mode] * 600)
             ref = model(xs, [mode] * 600)
             assert (chip == ref).all(), f"mismatch mode={mode} x={x}"
@@ -120,9 +128,7 @@ def in_band(sig, B):
 
 
 async def run_from_reset(dut, xs, mode):
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 2)
-    dut.rst_n.value = 1
+    await reset(dut, 2)
     chip = await drive(dut, xs, [mode] * len(xs))
     assert (chip == model(xs, [mode] * len(xs))).all(), "chip differs from model"
     return chip
